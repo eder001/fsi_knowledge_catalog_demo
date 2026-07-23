@@ -1,0 +1,352 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Meridian National Bank — Knowledge Catalog Agent Demo (Live)</title>
+  <link rel="stylesheet" href="/styles.css">
+  <script src="https://accounts.google.com/gsi/client" async defer></script>
+</head>
+<body class="agent-basic">
+
+  <div id="loginScreen" class="login-screen hidden">
+    <div class="login-card">
+      <div class="login-logo">Meridian <span>National Bank</span></div>
+      <p class="login-subtitle">Knowledge Catalog Agent Demo</p>
+      <div id="gsiButtonContainer"></div>
+    </div>
+  </div>
+
+  <header class="app-header">
+    <div class="logo">Meridian <span>National Bank</span></div>
+    <div class="agent-tabs">
+      <button class="agent-tab active" data-agent="basic" onclick="switchAgent('basic')">Basic Agent</button>
+      <button class="agent-tab" data-agent="scaled" onclick="switchAgent('scaled')">Scaled Agent</button>
+      <button class="agent-tab" data-agent="kc" onclick="switchAgent('kc')">KC Agent</button>
+    </div>
+    <span id="envBadge" class="env-badge hidden"></span>
+    <div class="user-profile hidden" id="userProfile">
+      <img id="userAvatar" class="user-avatar" src="" alt="">
+      <span id="userName" class="user-name"></span>
+      <button class="sign-out-btn" onclick="signOut()">Sign out</button>
+    </div>
+  </header>
+
+  <div class="main-container">
+    <div class="viz-panel">
+      <canvas id="vizCanvas"></canvas>
+      <div class="viz-info" id="vizInfo">
+        <h3 id="vizTitle">Basic Agent</h3>
+        <p id="vizDesc">5 gold tables hardcoded in the prompt. Works for simple questions within its narrow scope.</p>
+      </div>
+      <div class="viz-legend" id="vizLegend"></div>
+    </div>
+
+    <div class="resize-handle" id="resizeHandle"></div>
+    <div class="chat-panel" id="chatPanel">
+      <div class="chat-header" id="chatHeader">
+        <span>Chat with Basic Agent</span>
+        <button class="new-session-btn" id="newSessionBtn" title="Start a new conversation">New Session</button>
+      </div>
+      <div class="chat-messages" id="chatMessages"></div>
+      <div class="typing-indicator" id="typingIndicator">
+        <div class="typing-dot"></div>
+        <div class="typing-dot"></div>
+        <div class="typing-dot"></div>
+      </div>
+      <div class="chat-input-area">
+        <div class="narrative-tabs" id="narrativeTabs"></div>
+        <div class="preset-questions" id="presetQuestions"></div>
+        <div class="input-row">
+          <input type="text" id="chatInput" placeholder="Ask a question..." autocomplete="off">
+          <button class="send-btn" id="sendBtn">Send</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div id="tablePopup" class="table-popup hidden">
+    <div class="popup-header">
+      <span class="popup-tier"></span>
+      <span class="popup-name"></span>
+      <button class="popup-close" onclick="document.getElementById('tablePopup').classList.add('hidden')">&times;</button>
+    </div>
+    <div class="popup-body">
+      <p class="popup-desc"></p>
+      <div class="popup-cols"></div>
+    </div>
+    <a class="popup-link" target="_blank" rel="noopener">Open in Knowledge Catalog &rarr;</a>
+  </div>
+
+  <script src="https://cdn.jsdelivr.net/npm/marked/marked.min.js"></script>
+  <script src="/visualization.js"></script>
+  <script src="/chat.js"></script>
+  <script>
+    // _snowflakeEnabled is declared in chat.js — reuse it here
+
+    const NARRATIVES = {
+      executive: {
+        label: 'Executive Briefing',
+        desc: 'A bank executive walks through increasingly complex questions.',
+        steps: [
+          { cat: 'Baseline', q: 'What are our top 5 customers by total relationship value?' },
+          { cat: 'Cross-Domain', q: 'Which branches have the highest combined retail and wealth management revenue?' },
+          { cat: 'Risk Overview', q: 'Give me an overview of customer risk across the bank.' },
+          { cat: 'Stress Test', q: 'If commercial real estate defaults increased 5%, what would happen to our capital ratios?' },
+        ],
+      },
+      compliance: {
+        label: 'Risk & Compliance',
+        desc: 'A compliance officer drills into risk and regulatory data.',
+        steps: [
+          { cat: 'Portfolio', q: 'Give me a breakdown of our loan portfolio by product type and risk rating.' },
+          { cat: 'Delinquency', q: 'Are delinquencies trending up or down? Should we be concerned?' },
+          { cat: 'Basel III', q: 'Are we meeting our Basel III capital requirements? What\'s our buffer above the minimum?' },
+          { cat: 'Filing', q: 'Are we ready for our next regulatory filing? Summarize our key metrics across the call report schedules.' },
+        ],
+      },
+      governance: {
+        label: 'Data Governance',
+        desc: 'A data steward investigates data quality and lineage.',
+        steps: [
+          { cat: 'FICO Trust', q: 'What\'s the average FICO score across our loan portfolio, and should we trust this number?' },
+          { cat: 'CUSIP Quality', q: 'We\'re seeing issues with our securities data. Can you check the quality of CUSIP identifiers?' },
+          { cat: 'Lineage', q: 'Where does our customer data originate and how does it flow through the system?' },
+          { cat: 'AML', q: 'I need to investigate AML risk. Show me high-risk customers with their KYC status and any recent wire transfer activity.' },
+        ],
+      },
+      multicloud: {
+        label: 'Multi-Cloud',
+        desc: 'Cross-platform queries spanning BigQuery and Snowflake.',
+        steps: [
+          { cat: 'Benchmarks', q: 'How do our portfolios compare to their benchmark indices this year? Use the external benchmark returns data.' },
+          { cat: 'Yield Curve', q: 'Show me the current SOFR and Treasury yield curve alongside our net interest margin.' },
+          { cat: 'Credit Spreads', q: 'What\'s our credit spread exposure by sector? Show current market spreads alongside our portfolio risk.' },
+          { cat: 'FX Rates', q: 'Compare our internal FX rates with the NEXUS spot rates. Are there any significant discrepancies?' },
+        ],
+      },
+    };
+
+    let activeNarrative = 'executive';
+
+    const AGENT_INFO = {
+      basic: {
+        title: 'Basic Agent',
+        desc: '5 gold tables hardcoded in the prompt. Works for simple questions within its narrow scope.',
+        header: 'Chat with Basic Agent',
+      },
+      scaled: {
+        title: 'Scaled Agent',
+        desc: '128 tables discovered dynamically. No Knowledge Catalog. Overwhelmed by ambiguity — picks wrong tables, misses cross-domain data.',
+        header: 'Chat with Scaled Agent',
+      },
+      kc: {
+        title: 'KC-Guided Agent',
+        desc: '128+ tables navigated through Knowledge Catalog. Searches semantically, reads metadata, traces lineage, cites glossary terms and data quality.',
+        header: 'Chat with Knowledge Catalog Agent',
+      },
+    };
+
+    const canvas = document.getElementById('vizCanvas');
+    const viz = new PointCloud(canvas);
+    const chat = new ChatPanel(viz);
+
+    function switchNarrative(key) {
+      activeNarrative = key;
+      document.querySelectorAll('.narrative-tab').forEach(t => t.classList.remove('active'));
+      const el = document.querySelector(`[data-narrative="${key}"]`);
+      if (el) el.classList.add('active');
+      renderPresets();
+    }
+
+    function switchAgent(mode) {
+      document.querySelectorAll('.agent-tab').forEach(t => t.classList.remove('active'));
+      document.querySelector(`[data-agent="${mode}"]`).classList.add('active');
+
+      viz.setMode(mode);
+      chat.setAgent(mode);
+
+      const info = AGENT_INFO[mode];
+      document.getElementById('vizTitle').textContent = info.title;
+      document.getElementById('vizDesc').textContent = info.desc;
+      document.querySelector('#chatHeader > span').textContent = info.header;
+
+      renderPresets();
+    }
+
+    function renderNarrativeTabs() {
+      const container = document.getElementById('narrativeTabs');
+      container.innerHTML = '';
+      for (const [key, nar] of Object.entries(NARRATIVES)) {
+        if (key === 'multicloud' && !_snowflakeEnabled) continue;
+        const btn = document.createElement('button');
+        btn.className = 'narrative-tab' + (key === activeNarrative ? ' active' : '');
+        btn.dataset.narrative = key;
+        btn.textContent = nar.label;
+        btn.title = nar.desc;
+        btn.addEventListener('click', () => switchNarrative(key));
+        container.appendChild(btn);
+      }
+    }
+
+    function renderPresets() {
+      const container = document.getElementById('presetQuestions');
+      container.innerHTML = '';
+      const nar = NARRATIVES[activeNarrative];
+      for (let i = 0; i < nar.steps.length; i++) {
+        const step = nar.steps[i];
+        const btn = document.createElement('button');
+        btn.className = 'preset-btn';
+        btn.innerHTML = `<span class="preset-num">${i + 1}</span>${step.cat}`;
+        btn.title = step.q;
+        btn.addEventListener('click', () => chat.sendPreset(step.q));
+        container.appendChild(btn);
+      }
+    }
+
+    window.addEventListener('resize', () => viz.resize());
+    renderNarrativeTabs();
+    switchAgent('basic');
+
+    // ---- Auth ----
+    let authToken = localStorage.getItem('id_token');
+    let oauthClientId = '';
+
+    function handleCredentialResponse(response) {
+      authToken = response.credential;
+      localStorage.setItem('id_token', authToken);
+      const payload = JSON.parse(atob(authToken.split('.')[1]));
+      showAuthenticatedUI(payload);
+    }
+    window.handleCredentialResponse = handleCredentialResponse;
+
+    function showAuthenticatedUI(user) {
+      document.getElementById('loginScreen').classList.add('hidden');
+      document.querySelector('.main-container').style.display = '';
+      document.querySelector('.app-header').style.display = '';
+      const profile = document.getElementById('userProfile');
+      if (user.picture) {
+        document.getElementById('userAvatar').src = user.picture;
+        document.getElementById('userAvatar').style.display = '';
+      }
+      document.getElementById('userName').textContent = user.name || user.email || '';
+      profile.classList.remove('hidden');
+    }
+
+    function showLoginScreen() {
+      document.getElementById('loginScreen').classList.remove('hidden');
+      document.querySelector('.main-container').style.display = 'none';
+      document.querySelector('.app-header').style.display = 'none';
+      if (oauthClientId && typeof google !== 'undefined' && google.accounts) {
+        google.accounts.id.initialize({
+          client_id: oauthClientId,
+          callback: handleCredentialResponse,
+        });
+        google.accounts.id.renderButton(
+          document.getElementById('gsiButtonContainer'),
+          { theme: 'filled_black', size: 'large', text: 'signin_with', width: 280 }
+        );
+      }
+    }
+
+    function signOut() {
+      localStorage.removeItem('id_token');
+      authToken = null;
+      document.getElementById('userProfile').classList.add('hidden');
+      if (typeof google !== 'undefined' && google.accounts) {
+        google.accounts.id.disableAutoSelect();
+      }
+      showLoginScreen();
+    }
+    window.signOut = signOut;
+
+    // Single /api/config fetch shared between ChatPanel and auth
+    fetch('/api/config').then(r => r.json()).then(cfg => {
+      viz.configure(cfg);
+      chat.applyConfig(cfg);
+      _snowflakeEnabled = cfg.snowflake_enabled || false;
+      if (cfg.environment) {
+        const envBadge = document.getElementById('envBadge');
+        envBadge.textContent = cfg.environment.toUpperCase();
+        envBadge.className = 'env-badge ' + cfg.environment.toLowerCase();
+        envBadge.classList.remove('hidden');
+      }
+      renderNarrativeTabs();
+
+      // Build legend from discovered table counts
+      const legend = document.getElementById('vizLegend');
+      const tables = cfg.tables || {};
+      const tiers = [
+        { key: 'gold', label: 'Gold', color: '#FFD600' },
+        { key: 'silver', label: 'Silver', color: '#90A4AE' },
+        { key: 'bronze', label: 'Bronze', color: '#FF8F00' },
+        { key: 'ref', label: 'Other', color: '#546E7A' },
+      ];
+      for (const t of tiers) {
+        const count = (tables[t.key] || []).length;
+        const item = document.createElement('div');
+        item.className = 'legend-item';
+        item.innerHTML = `<div class="legend-dot" style="background:${t.color}"></div> ${t.label} (${count})`;
+        legend.appendChild(item);
+      }
+
+      if (_snowflakeEnabled) {
+        AGENT_INFO.kc.desc = '128+ tables across BigQuery and Snowflake, navigated through Knowledge Catalog. Discovers data across clouds, queries both platforms, and combines results.';
+        AGENT_INFO.kc.title = 'Multi-cloud KC Agent';
+        if (document.querySelector('[data-agent="kc"].active')) {
+          document.getElementById('vizTitle').textContent = AGENT_INFO.kc.title;
+          document.getElementById('vizDesc').textContent = AGENT_INFO.kc.desc;
+        }
+
+        const sfItem = document.createElement('div');
+        sfItem.className = 'legend-item';
+        sfItem.innerHTML = '<div class="legend-dot" style="background:#00BCD4"></div> Snowflake (' + (cfg.snowflake_tables || []).length + ')';
+        legend.appendChild(sfItem);
+      }
+
+      oauthClientId = cfg.oauth_client_id || '';
+      if (!oauthClientId) return;
+
+      if (authToken) {
+        try {
+          const payload = JSON.parse(atob(authToken.split('.')[1]));
+          const exp = payload.exp * 1000;
+          if (Date.now() < exp) {
+            showAuthenticatedUI(payload);
+            return;
+          }
+        } catch (e) {}
+        localStorage.removeItem('id_token');
+        authToken = null;
+      }
+      showLoginScreen();
+    });
+
+    // Resize handle drag
+    const handle = document.getElementById('resizeHandle');
+    const panel = document.getElementById('chatPanel');
+    let dragging = false;
+    handle.addEventListener('mousedown', (e) => {
+      dragging = true;
+      handle.classList.add('active');
+      document.body.style.cursor = 'col-resize';
+      document.body.style.userSelect = 'none';
+      e.preventDefault();
+    });
+    document.addEventListener('mousemove', (e) => {
+      if (!dragging) return;
+      const newWidth = window.innerWidth - e.clientX;
+      const clamped = Math.max(280, Math.min(700, newWidth));
+      panel.style.width = clamped + 'px';
+      viz.resize();
+    });
+    document.addEventListener('mouseup', () => {
+      if (!dragging) return;
+      dragging = false;
+      handle.classList.remove('active');
+      document.body.style.cursor = '';
+      document.body.style.userSelect = '';
+    });
+  </script>
+</body>
+</html>
